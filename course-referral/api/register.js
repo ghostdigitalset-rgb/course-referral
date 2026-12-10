@@ -8,12 +8,9 @@ const BUNDLE_PRICE = 25000;
 const PAYMENT_METHODS = { telebirr: 'Telebirr', cbe: 'CBE', cash: 'Cash' };
 
 // Fixed two-course bundles, matched by course name (case/space-insensitive).
-// If a registration selects exactly the two named courses in a pair, the fixed
-// price applies instead of the sum of individual prices.
-const PAIR_BUNDLES = [
-  { courses: ['social media marketing', 'event organizing'], price: 10000, label: 'Social Media Marketing + Event Organizing' },
-  { courses: ['canva for beginners', 'applied ai'], price: 8500, label: 'Canva for Beginners + Applied AI' },
-];
+// Disabled: pricing must come from course prices and the admin bundle discount only.
+// Add entries here only if a fixed pair price is actually agreed.
+const PAIR_BUNDLES = [];
 
 const normName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
