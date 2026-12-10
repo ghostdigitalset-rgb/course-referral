@@ -1419,6 +1419,16 @@ function matchSelectedPairBundle(){
   }
   return null;
 }
+// Flat discount when a student picks exactly 2 or 3 courses (ETB off the total).
+const TIER_DISCOUNT = {2: 2000, 3: 3000};
+// Returns the payable total for the picked course keys. Flat tier discount wins;
+// otherwise the admin percent applies when every course is picked.
+function bundleTotal(keys, raw, allSelected){
+  const tier = TIER_DISCOUNT[keys.length] || 0;
+  if(tier>0){ const total = Math.max(0, raw-tier); return {total, saved: raw-total, isBundle: true}; }
+  if(allSelected && BUNDLE_DISCOUNT>0){ const total = Math.round(raw*(1-BUNDLE_DISCOUNT/100)); return {total, saved: raw-total, isBundle: true}; }
+  return {total: raw, saved: 0, isBundle: false};
+}
 let currentPaymentMethod = 'telebirr';
 let proofUrl = '';
 let proofPathname = '';
@@ -1683,13 +1693,9 @@ function updateCourseUI(){
 
   // Compute total
   const rawTotal = [...selectedCourses].reduce((s,k)=>s+effectivePrice(courseById(k)?.price),0);
-  const allBundle = allSelected && BUNDLE_DISCOUNT>0 && COURSES.length>=2;
-  const pairBundle = matchSelectedPairBundle();
-  const isBundle = allBundle || !!pairBundle;
-  let total;
-  if(pairBundle){ total = pairBundle.price; }
-  else if(allBundle){ total = Math.round(rawTotal*(1-BUNDLE_DISCOUNT/100)); }
-  else { total = rawTotal; }
+  const bundle = bundleTotal([...selectedCourses], rawTotal, allSelected && COURSES.length>=2);
+  const isBundle = bundle.isBundle;
+  const total = bundle.total;
 
   // Show/hide summary box
   const box = document.getElementById('course-total-box');
@@ -1707,10 +1713,8 @@ function updateCourseUI(){
   const discountNote = document.getElementById('course-discount-note');
   discountNote.style.display = isBundle ? 'block' : 'none';
   if(isBundle){
-    const saved = rawTotal - total;
-    discountNote.textContent = pairBundle
-      ? `🎉 Bundle price — you save ${saved.toLocaleString()} ETB!`
-      : `🎉 Bundle discount applied — you save ${saved.toLocaleString()} ETB!`;
+    const saved = bundle.saved;
+    discountNote.textContent = `🎉 Bundle discount applied — you save ${saved.toLocaleString()} ETB!`;
     document.getElementById('course-total-amount').style.color = 'var(--gold)';
   } else {
     document.getElementById('course-total-amount').style.color = 'var(--accent)';
@@ -1830,23 +1834,14 @@ async function submitReg(){
 
   const allIds = COURSES.map(c=>c.id);
   const coursesArr = [...selectedCourses];
-  const allBundle = allIds.length>=2 && BUNDLE_DISCOUNT>0 && allIds.every(k=>selectedCourses.has(k));
-  const pairBundle = matchSelectedPairBundle();
+  const allSelectedNow = allIds.length>=2 && allIds.every(k=>selectedCourses.has(k));
   const rawFee = coursesArr.reduce((s,k)=>s+effectivePrice(courseById(k)?.price),0);
-  let fee, courseKey, courseLabel;
-  if(pairBundle){
-    fee = pairBundle.price;
-    courseKey = coursesArr.join('+');
-    courseLabel = pairBundle.label;
-  } else if(allBundle){
-    fee = Math.round(rawFee*(1-BUNDLE_DISCOUNT/100));
-    courseKey = 'all';
-    courseLabel = 'All courses';
-  } else {
-    fee = rawFee;
-    courseKey = coursesArr.length===1 ? coursesArr[0] : coursesArr.join('+');
-    courseLabel = coursesArr.map(k=>courseById(k)?.name||k).join(' + ');
-  }
+  const bundle = bundleTotal(coursesArr, rawFee, allSelectedNow);
+  const fee = bundle.total;
+  const courseKey = allSelectedNow ? 'all' : (coursesArr.length===1 ? coursesArr[0] : coursesArr.join('+'));
+  const courseLabel = (allSelectedNow && !TIER_DISCOUNT[coursesArr.length])
+    ? 'All courses'
+    : coursesArr.map(k=>courseById(k)?.name||k).join(' + ');
 
   const btn = document.getElementById('reg-btn');
   const spinner = document.getElementById('reg-spinner');
@@ -3339,9 +3334,10 @@ function updateManualTotal(){
   if(!checked.length){ totalRow.style.display='none'; return; }
   totalRow.style.display='block';
   const allIds = adminCourses().map(c=>c.id);
-  const isBundle = allIds.length>=2 && BUNDLE_DISCOUNT>0 && allIds.every(k=>checked.includes(k));
   const raw = checked.reduce((s,k)=>s+Number(adminCourses().find(c=>c.id===k)?.price||0),0);
-  const total = isBundle ? Math.round(raw*(1-BUNDLE_DISCOUNT/100)) : raw;
+  const bundle = bundleTotal(checked, raw, allIds.length>=2 && allIds.every(k=>checked.includes(k)));
+  const isBundle = bundle.isBundle;
+  const total = bundle.total;
   totalEl.textContent = total.toLocaleString()+' ETB';
   totalEl.style.color = isBundle ? 'var(--gold)' : 'var(--accent)';
   if(discountNote){
@@ -3423,11 +3419,13 @@ async function addStudentManually(){
   if(msProofUploading){showAlert(alertEl,'Please wait for the proof to finish uploading');return;}
 
   const allIds = COURSES.map(c=>c.id);
-  const isBundle = allIds.length>=2 && BUNDLE_DISCOUNT>0 && allIds.every(k=>checked.includes(k));
+  const allSelectedNow = allIds.length>=2 && allIds.every(k=>checked.includes(k));
   const rawFee = checked.reduce((s,k)=>s+Number(courseById(k)?.price||0),0);
-  const fee = isBundle ? Math.round(rawFee*(1-BUNDLE_DISCOUNT/100)) : rawFee;
-  const courseKey = isBundle ? 'all' : (checked.length===1 ? checked[0] : checked.join('+'));
-  const courseLabel = isBundle ? 'All courses' : checked.map(k=>courseById(k)?.name||k).join(' + ');
+  const fee = bundleTotal(checked, rawFee, allSelectedNow).total;
+  const courseKey = allSelectedNow ? 'all' : (checked.length===1 ? checked[0] : checked.join('+'));
+  const courseLabel = (allSelectedNow && !TIER_DISCOUNT[checked.length])
+    ? 'All courses'
+    : checked.map(k=>courseById(k)?.name||k).join(' + ');
   const paymentMethodLabel = {cash:'Cash',telebirr:'Telebirr',cbe:'CBE'}[paymentMethod]||paymentMethod;
 
   const classType = document.getElementById('ms-class-type').value;

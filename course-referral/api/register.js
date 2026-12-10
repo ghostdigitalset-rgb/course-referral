@@ -12,6 +12,16 @@ const PAYMENT_METHODS = { telebirr: 'Telebirr', cbe: 'CBE', cash: 'Cash' };
 // Add entries here only if a fixed pair price is actually agreed.
 const PAIR_BUNDLES = [];
 
+// Flat discount when a student picks exactly 2 or 3 courses (ETB off the total).
+const TIER_DISCOUNT = { 2: 2000, 3: 3000 };
+// Payable total for n courses: flat tier discount wins; otherwise the admin percent
+// applies when every course is picked.
+function bundleTotal(n, raw, bundleDiscount, allSelected) {
+  if (TIER_DISCOUNT[n]) return Math.max(0, raw - TIER_DISCOUNT[n]);
+  if (allSelected && bundleDiscount > 0) return Math.round(raw * (1 - bundleDiscount / 100));
+  return raw;
+}
+
 const normName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 // Given the selected dynamic-course objects, returns a matching pair bundle or null.
@@ -43,7 +53,7 @@ function resolveCourse(course, courseLabel, fee, dynamicCourses = [], bundleDisc
     // to the 3 legacy base courses only if no dynamic courses are configured.
     if (dynamicCourses.length >= 1) {
       const rawFee = dynamicCourses.reduce((s, c) => s + (Number(c.price) || Number(c.fee) || 0), 0);
-      const discounted = bundleDiscount > 0 ? Math.round(rawFee * (1 - bundleDiscount / 100)) : rawFee;
+      const discounted = bundleTotal(dynamicCourses.length, rawFee, bundleDiscount, true);
       return {
         courseKey: 'all',
         courseLabel: courseLabel || 'All courses',
@@ -115,11 +125,11 @@ function resolveCourse(course, courseLabel, fee, dynamicCourses = [], bundleDisc
     }, 0);
     if (all3) {
       computedFee = BUNDLE_PRICE;
-    } else if (allDynamic && bundleDiscount > 0) {
-      computedFee = Math.round(computedFee * (1 - bundleDiscount / 100));
+    } else {
+      computedFee = bundleTotal(parts.length, computedFee, bundleDiscount, allDynamic);
     }
 
-    const computedLabel = (all3 || allDynamic) ? 'All courses' : parts.map(k => {
+    const computedLabel = (all3 || (allDynamic && !TIER_DISCOUNT[parts.length])) ? 'All courses' : parts.map(k => {
       if (BASE_LABELS[k]) return BASE_LABELS[k];
       const dc = dynamicCourses.find(c => String(c.id) === k);
       return dc ? dc.name : k;
