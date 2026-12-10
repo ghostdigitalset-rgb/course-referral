@@ -155,6 +155,18 @@ function resolveCourse(course, courseLabel, fee, dynamicCourses = [], bundleDisc
   return null; // truly invalid
 }
 
+// Sitewide discount, same rule as the registration page: on only between its start and
+// end dates, judged by Addis Ababa date.
+function priceWithSitewide(price, settings) {
+  const pct = Number(settings?.discountPercent) || 0;
+  const start = settings?.discountStart;
+  const end = settings?.discountEnd;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Addis_Ababa' });
+  const active = pct > 0 && start && end && today >= start && today <= end;
+  const p = Number(price) || 0;
+  return active ? Math.round(p * (1 - pct / 100)) : p;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -187,7 +199,12 @@ export default async function handler(req, res) {
   // assign students to them.
   const dynamicCourses = isAdmin ? allCourses : allCourses.filter(c => !c.hidden);
 
-  const resolved = resolveCourse(course, courseLabel, fee, dynamicCourses, bundleDiscount, tiers);
+  // Prices are worked out here, never taken from the browser. Only an authenticated
+  // admin's manual entry may set its own fee.
+  const pricedCourses = dynamicCourses.map(c => ({ ...c, price: priceWithSitewide(c.price, data.settings) }));
+  const trustedFee = isAdmin ? fee : undefined;
+
+  const resolved = resolveCourse(course, courseLabel, trustedFee, pricedCourses, bundleDiscount, tiers);
   if (!resolved) return res.status(400).json({ error: 'Invalid course selection' });
 
   // Each course has its own round. For every course in this registration, record the round
