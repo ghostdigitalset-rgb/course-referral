@@ -12,12 +12,22 @@ const PAYMENT_METHODS = { telebirr: 'Telebirr', cbe: 'CBE', cash: 'Cash' };
 // Add entries here only if a fixed pair price is actually agreed.
 const PAIR_BUNDLES = [];
 
-// Flat discount when a student picks exactly 2 or 3 courses (ETB off the total).
-const TIER_DISCOUNT = { 2: 2000, 3: 3000 };
+// Flat discounts by number of courses picked, set by the admin in Settings.
+// Stored as [{count, amount}] and turned into a {count: amount} map here.
+const DEFAULT_TIERS = [{ count: 2, amount: 2000 }, { count: 3, amount: 3000 }];
+function tiersMap(list) {
+  const map = {};
+  for (const t of Array.isArray(list) ? list : DEFAULT_TIERS) {
+    const count = Math.round(Number(t?.count));
+    const amount = Math.round(Number(t?.amount));
+    if (count >= 2 && amount > 0) map[count] = amount;
+  }
+  return map;
+}
 // Payable total for n courses: flat tier discount wins; otherwise the admin percent
 // applies when every course is picked.
-function bundleTotal(n, raw, bundleDiscount, allSelected) {
-  if (TIER_DISCOUNT[n]) return Math.max(0, raw - TIER_DISCOUNT[n]);
+function bundleTotal(n, raw, bundleDiscount, allSelected, tiers = {}) {
+  if (tiers[n]) return Math.max(0, raw - tiers[n]);
   if (allSelected && bundleDiscount > 0) return Math.round(raw * (1 - bundleDiscount / 100));
   return raw;
 }
@@ -45,7 +55,7 @@ function generatePortalId(existingIds = new Set()) {
   return id;
 }
 
-function resolveCourse(course, courseLabel, fee, dynamicCourses = [], bundleDiscount = 0) {
+function resolveCourse(course, courseLabel, fee, dynamicCourses = [], bundleDiscount = 0, tiers = {}) {
   // "All courses together" bundle. The registration page sends course:'all'
   // when every available (dynamic) course is selected.
   if (course === 'all') {
@@ -53,7 +63,7 @@ function resolveCourse(course, courseLabel, fee, dynamicCourses = [], bundleDisc
     // to the 3 legacy base courses only if no dynamic courses are configured.
     if (dynamicCourses.length >= 1) {
       const rawFee = dynamicCourses.reduce((s, c) => s + (Number(c.price) || Number(c.fee) || 0), 0);
-      const discounted = bundleTotal(dynamicCourses.length, rawFee, bundleDiscount, true);
+      const discounted = bundleTotal(dynamicCourses.length, rawFee, bundleDiscount, true, tiers);
       return {
         courseKey: 'all',
         courseLabel: courseLabel || 'All courses',
@@ -126,10 +136,10 @@ function resolveCourse(course, courseLabel, fee, dynamicCourses = [], bundleDisc
     if (all3) {
       computedFee = BUNDLE_PRICE;
     } else {
-      computedFee = bundleTotal(parts.length, computedFee, bundleDiscount, allDynamic);
+      computedFee = bundleTotal(parts.length, computedFee, bundleDiscount, allDynamic, tiers);
     }
 
-    const computedLabel = (all3 || (allDynamic && !TIER_DISCOUNT[parts.length])) ? 'All courses' : parts.map(k => {
+    const computedLabel = (all3 || (allDynamic && !tiers[parts.length])) ? 'All courses' : parts.map(k => {
       if (BASE_LABELS[k]) return BASE_LABELS[k];
       const dc = dynamicCourses.find(c => String(c.id) === k);
       return dc ? dc.name : k;
@@ -166,6 +176,7 @@ export default async function handler(req, res) {
   const data = await getData();
   const allCourses = (data?.settings?.courses) || [];
   const bundleDiscount = Number(data?.settings?.bundleDiscount) || 0;
+  const tiers = tiersMap(data?.settings?.discountTiers);
 
   // A manual (admin-entered) registration is only honored for an authenticated admin.
   // Public visitors always go through the normal proof-of-payment flow.
@@ -176,7 +187,7 @@ export default async function handler(req, res) {
   // assign students to them.
   const dynamicCourses = isAdmin ? allCourses : allCourses.filter(c => !c.hidden);
 
-  const resolved = resolveCourse(course, courseLabel, fee, dynamicCourses, bundleDiscount);
+  const resolved = resolveCourse(course, courseLabel, fee, dynamicCourses, bundleDiscount, tiers);
   if (!resolved) return res.status(400).json({ error: 'Invalid course selection' });
 
   // Each course has its own round. For every course in this registration, record the round

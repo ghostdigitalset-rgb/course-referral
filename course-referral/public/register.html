@@ -960,6 +960,13 @@ tr:last-child td{border-bottom:none}
             </div>
           </div>
 
+          <div class="data-card" style="max-width:720px;padding:20px 24px;margin-bottom:20px">
+            <h3 style="font-size:15px;font-weight:600;margin-bottom:4px">Flat discount by number of courses</h3>
+            <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Students who pick this many courses get this much off the total. Add, change or delete rows, then click Save courses. Rows with a count under 2 or an amount of 0 are ignored.</div>
+            <div id="tier-editor"></div>
+            <button class="btn-outline" onclick="addTierRow()" style="margin-top:6px">+ Add discount</button>
+          </div>
+
 
           <!-- ===== OFFER BADGE ===== -->
           <div class="data-card" style="max-width:720px;padding:20px 24px;margin-bottom:20px">
@@ -1419,8 +1426,15 @@ function matchSelectedPairBundle(){
   }
   return null;
 }
-// Flat discount when a student picks exactly 2 or 3 courses (ETB off the total).
-const TIER_DISCOUNT = {2: 2000, 3: 3000};
+// Flat discounts by number of courses picked, set by the admin in Settings. Filled from /api/settings.
+let TIER_DISCOUNT = {};
+function setDiscountTiers(list){
+  TIER_DISCOUNT = {};
+  (Array.isArray(list) ? list : []).forEach(t=>{
+    const c = Math.round(Number(t.count)), a = Math.round(Number(t.amount));
+    if(c>=2 && a>0) TIER_DISCOUNT[c] = a;
+  });
+}
 // Returns the payable total for the picked course keys. Flat tier discount wins;
 // otherwise the admin percent applies when every course is picked.
 function bundleTotal(keys, raw, allSelected){
@@ -1510,6 +1524,7 @@ async function loadPaymentSettings(){
     paymentSettings = await res.json();
     COURSES = Array.isArray(paymentSettings.courses) ? paymentSettings.courses : [];
     BUNDLE_DISCOUNT = Number(paymentSettings.bundleDiscount) || 0;
+    setDiscountTiers(paymentSettings.discountTiers);
     // Backend now supports discount fields directly (see api/settings.js).
     DISCOUNT_PERCENT = Number(paymentSettings.discountPercent) || 0;
     DISCOUNT_START = paymentSettings.discountStart ? new Date(paymentSettings.discountStart+'T00:00:00') : null;
@@ -2218,6 +2233,8 @@ function populateSettingsForm(settings){
   faqDraft = Array.isArray(settings.faqs) ? JSON.parse(JSON.stringify(settings.faqs)) : [];
   renderFaqEditor();
   document.getElementById('set-bundle-discount').value = (settings.bundleDiscount ?? 0);
+  tierDraft = JSON.parse(JSON.stringify(Array.isArray(settings.discountTiers) ? settings.discountTiers : []));
+  renderTierEditor();
   document.getElementById('set-discount-percent').value = (settings.discountPercent ?? 0);
   document.getElementById('set-badge-text').value = settings.badgeText || '';
   document.getElementById('set-discount-start').value = settings.discountStart || '';
@@ -2526,6 +2543,7 @@ async function saveCourses(){
         badgeText: document.getElementById('set-badge-text').value,
         faqs: faqDraft.map(f=>({ q:f.q.trim(), a:f.a.trim(), keywords:f.keywords||[] })),
         bundleDiscount: Number(document.getElementById('set-bundle-discount').value)||0,
+        discountTiers: tierDraft,
         discountPercent: Number(document.getElementById('set-discount-percent').value)||0,
         discountStart: document.getElementById('set-discount-start').value || null,
         discountEnd: document.getElementById('set-discount-end').value || null
@@ -2540,6 +2558,9 @@ async function saveCourses(){
     const allSaved = data.settings.courses || [];
     COURSES = allSaved.filter(c => !c.hidden);
     BUNDLE_DISCOUNT = Number(data.settings.bundleDiscount)||0;
+    setDiscountTiers(data.settings.discountTiers);
+    tierDraft = JSON.parse(JSON.stringify(data.settings.discountTiers||[]));
+    renderTierEditor();
     DISCOUNT_PERCENT = Number(data.settings.discountPercent) || 0;
     DISCOUNT_START = data.settings.discountStart ? new Date(data.settings.discountStart+'T00:00:00') : null;
     DISCOUNT_END = data.settings.discountEnd ? new Date(data.settings.discountEnd+'T23:59:59') : null;
@@ -2561,6 +2582,30 @@ async function saveCourses(){
     btn.disabled=false; spinner.style.display='none'; text.textContent='Save courses';
   }
 }
+
+// Admin editor for flat discounts by number of courses.
+let tierDraft = [];
+function renderTierEditor(){
+  const wrap = document.getElementById('tier-editor');
+  if(!wrap) return;
+  if(!tierDraft.length){ wrap.innerHTML = '<div style="font-size:13px;color:var(--muted);margin-bottom:8px">No flat discounts set.</div>'; return; }
+  wrap.innerHTML = tierDraft.map((t,i)=>`
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <label style="font-size:13px">Courses picked</label>
+      <input type="number" min="2" max="50" value="${t.count}" style="width:90px" onchange="updateTierRow(${i},'count',this.value)">
+      <label style="font-size:13px">Discount (ETB)</label>
+      <input type="number" min="1" value="${t.amount}" style="width:130px" onchange="updateTierRow(${i},'amount',this.value)">
+      <button class="btn-outline" onclick="removeTierRow(${i})">Delete</button>
+    </div>`).join('');
+}
+function addTierRow(){
+  const used = tierDraft.map(t=>Number(t.count));
+  let n = 2; while(used.includes(n)) n++;
+  tierDraft.push({count:n, amount:1000});
+  renderTierEditor();
+}
+function updateTierRow(i, field, value){ tierDraft[i][field] = Math.round(Number(value)) || 0; }
+function removeTierRow(i){ tierDraft.splice(i,1); renderTierEditor(); }
 
 async function saveSettings(){
   const telebirrNumber = document.getElementById('set-telebirr-number').value.trim();

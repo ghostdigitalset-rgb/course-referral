@@ -38,6 +38,7 @@ function ensureDefaults(data) {
   if (!Array.isArray(data.settings.courses)) data.settings.courses = DEFAULT_COURSES;
   if (!Array.isArray(data.settings.faqs)) data.settings.faqs = DEFAULT_FAQS;
   if (typeof data.settings.bundleDiscount !== 'number') data.settings.bundleDiscount = 10; // percent off when ALL courses selected
+  if (!Array.isArray(data.settings.discountTiers)) data.settings.discountTiers = [{ count: 2, amount: 2000 }, { count: 3, amount: 3000 }]; // flat ETB off per number of courses picked
   if (typeof data.settings.discountPercent !== 'number') data.settings.discountPercent = 0; // sitewide discount, 0 = off
   if (!('discountStart' in data.settings)) data.settings.discountStart = null; // 'YYYY-MM-DD'
   if (!('discountEnd' in data.settings)) data.settings.discountEnd = null;     // 'YYYY-MM-DD'
@@ -190,6 +191,15 @@ export default async function handler(req, res) {
         })).filter(f => f.q && f.a);
       }
       data.settings.courses = cleaned;
+      if (Array.isArray(req.body.discountTiers)) {
+        // One row per number of courses; a count may appear only once.
+        const seen = new Set();
+        data.settings.discountTiers = req.body.discountTiers
+          .map(t => ({ count: Math.round(Number(t?.count)), amount: Math.round(Number(t?.amount)) }))
+          .filter(t => Number.isFinite(t.count) && t.count >= 2 && t.count <= 50 && Number.isFinite(t.amount) && t.amount > 0)
+          .filter(t => (seen.has(t.count) ? false : seen.add(t.count)))
+          .sort((a, b) => a.count - b.count);
+      }
       data.settings.bundleDiscount = Math.round(disc);
       data.settings.discountPercent = Math.round(sitewideDisc);
       data.settings.discountStart = cleanStart;
